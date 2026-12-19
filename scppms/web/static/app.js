@@ -132,6 +132,34 @@ async function refreshLots() {
   } catch (_) { /* header is best-effort */ }
 }
 
+
+/* ---------------------------------------------------------------- icons (static markup, no user text) */
+const ICONS = {
+  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
+  digital: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2M14 18h2v2M20 18v2",
+  map: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14",
+  fines: "M12 3l9 16H3zM12 10v4M12 17h.01",
+  visitors: "M16 11a4 4 0 10-8 0 4 4 0 008 0M4 21c0-4 4-6 8-6s8 2 8 6",
+  pass: "M3 7h18v10H3zM3 11h18M7 15h4",
+  plate: "M2 8h20v8H2zM6 12h4M14 12h4",
+  issue: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6",
+  override: "M12 3v9M6.3 6.3a8 8 0 1011.4 0",
+  appeals: "M12 3v18M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z",
+  reports: "M4 20V10M10 20V4M16 20v-8M22 20H2",
+  activity: "M3 12h4l3-8 4 16 3-8h4",
+  revenue: "M12 3v18M16 7H10a3 3 0 000 6h4a3 3 0 010 6H8",
+  gate: "M3 20h18M5 20V9M5 12h14M19 20V9M5 9l14 0",
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[name] || ICONS.home);
+  svg.append(path);
+  return svg;
+}
+const navLink = (id, text, on) => el("a", { href: "#/" + id, "aria-current": on ? "page" : false }, el("span", { class: "tile" }, icon(id)), text);
+
 /* ---------------------------------------------------------------- session + chrome */
 const NAV = {
   STUDENT: [["home", "My parking"], ["digital", "Digital pass"], ["map", "Parking map"], ["fines", "Fines"], ["visitors", "Visitor passes"]],
@@ -163,12 +191,12 @@ function chrome() {
   if (u) {
     who.append(el("span", null, roleName[u.role]), el("b", null, u.name),
       el("button", { class: "link-btn", type: "button", onclick: () => signOut(false) }, "Sign out"));
-    for (const [id, text] of NAV[u.role]) nav.append(el("a", { href: "#/" + id, "aria-current": route === id ? "page" : false }, text));
+    for (const [id, text] of NAV[u.role]) nav.append(navLink(id, text, route === id));
     nav.append(el("hr"));
   } else {
     who.append(el("a", { class: "link-btn", href: "#/map" }, "Parking map"), el("a", { class: "link-btn", href: "#/gate" }, "Gate simulator"));
   }
-  if (u) nav.append(el("a", { href: "#/gate", "aria-current": route === "gate" ? "page" : false }, "Gate simulator"));
+  if (u) nav.append(navLink("gate", "Gate simulator", route === "gate"));
   demoPanel();
 }
 
@@ -295,15 +323,24 @@ VIEWS.login = (view, tab = "in") => {
   };
   show(tab);
 
-  view.replaceChildren(el("div", { class: "hero" },
-    el("div", null, el("h1", null, "Campus parking, sorted."),
-      el("p", { class: "lead" }, "Create an account, register your car, buy a permit and get a QR code for the gate. The map shows your zone and your bay."),
-      el("a", { class: "btn ghost", href: "#/map" }, "See the parking map"),
-      el("h3", null, "Demo accounts"),
+  const feat = (ic, text) => el("div", null, icon(ic), text);
+  const authCard = el("section", { class: "authcard" },
+    el("img", { class: "logo", src: "/img/logo-chrome.png", alt: "ParkNova" }),
+    tabs, holder,
+    el("details", { class: "demo-box" },
+      el("summary", null, "Demo accounts"),
       el("p", { class: "muted" }, "The password is the same as the ID. Pick one to fill the sign-in form."),
       el("div", { class: "demo-accts" }, DEMO.map(([id, role2, who]) => el("button", { type: "button", onclick: () => {
-        show("in"); uid.value = id; pw.value = id; pw.focus(); } }, el("b", null, `${id} · ${role2}`), el("span", null, who))))),
-    el("div", null, tabs, holder)));
+        show("in"); uid.value = id; pw.value = id; pw.focus(); } }, el("b", null, `${id} · ${role2}`), el("span", null, who))))));
+  view.replaceChildren(el("div", { class: "axhero" },
+    el("div", { class: "axcopy" },
+      el("h1", { class: "axh" }, el("span", { class: "ln" }, "Register for a smarter,"), el("span", { class: "ln thin" }, "smoother campus parking.")),
+      el("p", { class: "axsub" }, "Create an account, register your car, buy a permit and get a QR code for the gate. The live map shows your zone and your bay."),
+      el("div", { class: "axfeat" },
+        feat("activity", "Live availability"), feat("digital", "QR digital permits"),
+        feat("gate", "Fast gate entry"), feat("map", "Zone and bay map")),
+      el("p", null, el("a", { class: "btn ghost", href: "#/map" }, "See the parking map"))),
+    authCard));
 };
 
 /* ---------------------------------------------------------------- student / staff */
@@ -853,3 +890,8 @@ VIEWS.gate = async (view) => {
   refreshLots();
   setInterval(() => { if (!document.hidden) refreshLots(); }, 8000);
 })();
+
+/* the garage photo blurs and dims as the page scrolls */
+addEventListener("scroll", () => {
+  document.documentElement.style.setProperty("--sy", String(Math.min(1, scrollY / 420)));
+}, { passive: true });

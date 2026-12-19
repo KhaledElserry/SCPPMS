@@ -71,3 +71,10 @@ manual_tests/    run_manual_tests.py (CLI)   web_ui_flow.py (browser, optional)
 * `ParkingLot` occupancy is a counter (entries - exits), as in the class diagram; an exit with no prior entry is ignored.
 * Anti-passback reads the access log linearly (fine for a prototype, would need an index at scale).
 * Coverage measured with the standard-library `trace` module is about 86% of lines (a lower bound); the CLI menus are the least covered part.
+
+
+## Web UI look
+
+The web UI uses a dark "liquid glass" look over a night-garage photo (`scppms/web/static/img/auth-bg.jpg`) with a
+chrome ParkNova logo, glass panels, chrome buttons and an icon sidebar. Everything is served from the local
+whitelist in `server.py`; there are no external fonts, scripts or CDNs.
