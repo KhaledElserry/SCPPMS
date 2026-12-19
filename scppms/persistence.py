@@ -197,7 +197,7 @@ class SqliteRepository:
         for user_id, kind, password, data in c.execute("SELECT * FROM users"):
             d = json.loads(data)
             user = self._dict_to_user(kind, d)
-            store.add_user(user, password)
+            store.restore_user(user, password)
 
         for plate, data in c.execute("SELECT * FROM vehicles"):
             d = json.loads(data)

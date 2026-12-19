@@ -32,6 +32,10 @@ class Store:
     def add_user(self, user: User, password: str) -> None:
         self.identity.register(user, password)
 
+    def restore_user(self, user: User, stored_password: str) -> None:
+        """Re-add a user loaded from the database (the password is already hashed)."""
+        self.identity.restore(user, stored_password)
+
     def get_user(self, user_id: str) -> User | None:
         return self.identity.get(user_id)
 

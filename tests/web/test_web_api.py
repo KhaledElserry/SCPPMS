@@ -322,6 +322,142 @@ class VisitorAndGateTests(ApiTestCase):
         self.assertEqual(400, self.api.handle("POST", "/api/gate/plate", body={"gate_id": "G-STU-IN", "plate": ""}).status)
 
 
+class RegistrationApiTests(ApiTestCase):
+
+    def sign_up(self, **over):
+        body = dict(role="STUDENT", user_id="20261234", name="Nour Adel", email="nour@cu.edu.eg",
+                    password="s3cret-pass", group="Computers & AI")
+        body.update(over)
+        return self.api.handle("POST", "/api/register", body=body)
+
+    def test_sign_up_returns_a_session_so_the_user_is_signed_in_at_once(self):
+        r = self.sign_up()
+        self.assertEqual(201, r.status, r.data)
+        self.assertEqual("STUDENT", r.data["user"]["role"])
+        self.assertEqual(200, self.call("GET", "/api/dashboard", token=r.data["token"]).status)
+
+    def test_the_new_user_can_sign_in_later_with_the_same_password(self):
+        self.sign_up()
+        ok = self.api.handle("POST", "/api/login", body={"user_id": "20261234", "password": "s3cret-pass"})
+        bad = self.api.handle("POST", "/api/login", body={"user_id": "20261234", "password": "s3cret-pasS"})
+        self.assertEqual((200, 401), (ok.status, bad.status))
+
+    def test_a_new_student_can_do_the_whole_journey(self):
+        token = self.sign_up().data["token"]
+        self.assertEqual(201, self.call("POST", "/api/vehicle", token=token, body={"plate": "new777"}).status)
+        permit = self.call("POST", "/api/permits", token=token, body={"type": "STUDENT_SEMESTER", "zone_id": "Z-STU"})
+        self.assertEqual("ACTIVE", permit.data["status"])
+        qr = self.call("GET", f"/api/permits/{permit.data['id']}/qr", token=token)
+        gate = self.api.handle("POST", "/api/gate/qr", body={"gate_id": "G-STU-IN", "token": qr.data["token"]})
+        self.assertTrue(gate.data["event"]["granted"])
+
+    def test_visitors_can_sign_up_and_get_the_visitor_menu_routes(self):
+        token = self.sign_up(role="VISITOR", user_id="guest.9", email="g@x.com", group="").data["token"]
+        self.assertEqual(403, self.call("GET", "/api/dashboard", token=token).status)
+
+    def test_privileged_roles_are_refused_with_403(self):
+        for role in ("ADMIN", "POLICE", "PEO", "FINANCE"):
+            with self.subTest(role=role):
+                self.assertEqual(403, self.sign_up(role=role, user_id="x" + role).status)
+
+    def test_duplicate_and_invalid_input(self):
+        self.assertEqual(409, self.sign_up(user_id="S001").status)
+        self.assertEqual(409, self.sign_up(email="mona@cu.edu.eg").status)
+        for over in (dict(password="short"), dict(email="nope"), dict(name=""), dict(user_id="a b"), dict(role=5)):
+            with self.subTest(over=over):
+                self.assertEqual(400, self.sign_up(**over).status)
+
+    def test_sign_up_is_saved_and_does_not_need_a_session(self):
+        self.sign_up()
+        self.repo.save.assert_called()
+
+
+class ParkingMapApiTests(ApiTestCase):
+
+    def lot(self, data, lot_id):
+        return next(l for z in data["zones"] for l in z["lots"] if l["id"] == lot_id)
+
+    def park(self, uid, plate, zone, ptype="STUDENT_SEMESTER", gate="G-STU-IN"):
+        self.buy_permit(uid, zone, ptype)
+        self.assertTrue(self.api.handle("POST", "/api/gate/plate", body={"gate_id": gate, "plate": plate}).data["event"]["granted"])
+
+    def test_the_public_map_lists_zones_lots_gates_and_one_slot_per_space(self):
+        data = self.api.handle("GET", "/api/map").data
+        self.assertEqual(["Z-STU", "Z-STF", "Z-VIS"], [z["id"] for z in data["zones"]])
+        stu = self.lot(data, "L-STU-1")
+        self.assertEqual(2, len(stu["slots"]))
+        self.assertEqual({"free"}, {s["state"] for s in stu["slots"]})
+        self.assertEqual({"G-STU-IN": "ENTRY", "G-STU-OUT": "EXIT"}, {g["id"]: g["direction"] for g in stu["gates"]})
+        self.assertIsNone(data["me"])
+
+    def test_anonymous_viewers_never_see_plates(self):
+        self.park("S001", "CAI1111", "Z-STU")
+        stu = self.lot(self.api.handle("GET", "/api/map").data, "L-STU-1")
+        self.assertEqual(["busy", "free"], [s["state"] for s in stu["slots"]])
+        self.assertNotIn("CAI1111", str(stu))
+
+    def test_a_driver_sees_their_own_car_and_not_other_plates(self):
+        self.park("S001", "CAI1111", "Z-STU")
+        self.buy_permit("S002", "Z-STU"); self.api.handle("POST", "/api/gate/plate", body={"gate_id": "G-STU-IN", "plate": "CAI2222"})
+        data = self.call("GET", "/api/map", "S001").data
+        slots = self.lot(data, "L-STU-1")["slots"]
+        self.assertEqual([True, False], [s.get("mine", False) for s in slots])
+        self.assertNotIn("CAI2222", str(data))
+        self.assertEqual({"plate": "CAI1111", "zone_id": "Z-STU", "lot_id": "L-STU-1", "slot": 1}, {k: data["me"][k] for k in ("plate", "zone_id", "lot_id", "slot")})
+
+    def test_a_driver_with_a_permit_but_not_parked_gets_their_zone_and_no_slot(self):
+        self.buy_permit("S001", "Z-STU")
+        me = self.call("GET", "/api/map", "S001").data["me"]
+        self.assertEqual(("Z-STU", None), (me["zone_id"], me["slot"]))
+
+    def test_officers_and_admins_see_plates(self):
+        self.park("S001", "CAI1111", "Z-STU")
+        for uid in ("P001", "K001", "A001"):
+            with self.subTest(uid=uid):
+                slot = self.lot(self.call("GET", "/api/map", uid).data, "L-STU-1")["slots"][0]
+                self.assertEqual("CAI1111", slot["plate"])
+
+    def test_the_dashboard_says_where_the_car_is(self):
+        self.park("S001", "CAI1111", "Z-STU")
+        slot = self.call("GET", "/api/dashboard", "S001").data["vehicle"]["slot"]
+        self.assertEqual({"lot_id": "L-STU-1", "lot_name": "Student Lot 1", "number": 1}, slot)
+
+    def test_history_shows_my_gate_events_only(self):
+        self.park("S001", "CAI1111", "Z-STU")
+        self.api.handle("POST", "/api/gate/plate", body={"gate_id": "G-STU-OUT", "plate": "CAI1111"})
+        events = self.call("GET", "/api/history", "S001").data["events"]
+        self.assertEqual(["EXIT", "ENTRY"], [e["type"] for e in events])
+        self.assertEqual(403, self.call("GET", "/api/history", "A001").status)
+
+
+class PermitQrApiTests(ApiTestCase):
+
+    def test_owner_gets_a_qr_token_that_expires_in_at_most_30_seconds(self):
+        pid = self.buy_permit()["id"]
+        r = self.call("GET", f"/api/permits/{pid}/qr", "S001")
+        self.assertEqual(200, r.status)
+        self.assertTrue(0 < r.data["expires_in"] <= 30)
+        self.assertEqual("CAI1111", r.data["plate"])
+
+    def test_other_users_and_visitors_cannot_get_it(self):
+        pid = self.buy_permit()["id"]
+        self.assertEqual(404, self.call("GET", f"/api/permits/{pid}/qr", "S002").status)
+        self.assertEqual(403, self.call("GET", f"/api/permits/{pid}/qr", "V001").status)
+
+    def test_no_qr_for_a_pending_or_cancelled_permit(self):
+        self.gateway.fail_next()
+        self.call("POST", "/api/permits", "S001", {"type": "STUDENT_SEMESTER", "zone_id": "Z-STU"})
+        pending = self.call("GET", "/api/dashboard", "S001").data["permits"][0]["id"]
+        self.assertEqual(400, self.call("GET", f"/api/permits/{pending}/qr", "S001").status)
+
+    def test_the_gate_accepts_it_once_then_blocks_the_replay(self):
+        pid = self.buy_permit()["id"]
+        token = self.call("GET", f"/api/permits/{pid}/qr", "S001").data["token"]
+        body = {"gate_id": "G-STU-IN", "token": token}
+        self.assertTrue(self.api.handle("POST", "/api/gate/qr", body=body).data["event"]["granted"])
+        self.assertFalse(self.api.handle("POST", "/api/gate/qr", body=body).data["event"]["granted"])
+
+
 class OverrideReportAndDemoTests(ApiTestCase):
 
     def test_override_needs_admin_or_police_and_a_reason(self):

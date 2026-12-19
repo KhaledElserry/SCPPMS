@@ -5,7 +5,7 @@ Part 2 JUnit in code, Part 3 other tools, check questions). The brief allows `un
 JUnit 5 idea in the deck is mapped to its Python equivalent and then shown on a real SCPPMS test.
 
 ```bash
-python -m unittest discover -s tests -t .   # 199 tests, ~2.5 s, no third-party package
+python -m unittest discover -s tests -t .   # 257 tests, ~2.5 s, no third-party package
 pytest                                      # same tests under pytest
 python -m unittest tests.acceptance.test_acceptance_all -v     # the 21 SRS acceptance tests
 ```
@@ -16,7 +16,7 @@ python -m unittest tests.acceptance.test_acceptance_all -v     # the 21 SRS acce
 
 ### What testing does for this project (slide 2)
 * **Find defects early** - testing found 8 real defects before any user did (list in `DESIGN.md` section 5; three TDD cycles are shown below).
-* **Protect changes** - the 199 tests re-run in about 2 seconds after every edit (regression).
+* **Protect changes** - the 257 tests re-run in about 2 seconds after every edit (regression).
 * **Document behaviour** - every acceptance test quotes the SRS row it checks: `AT-12 | (a) Z-STU permit at a Staff gate ...`.
 * **Passing tests do not prove there are no bugs** - so the suite itself was tested: 13 deliberate bugs ("mutants") were
   planted one at a time (an off-by-one in the 48 h timeout, the 14-day window, `>=` -> `>` in Tow-Eligible and in "lot full",
@@ -38,14 +38,14 @@ an empty lot - exactly the "hidden fault" idea of the slide.
 
 | Level | What is tested | SCPPMS example | Tool here | Folder | Tests |
 |---|---|---|---|---|---|
-| Unit | One class alone | `Permit.is_pending_timed_out` at 47:59 / 48:00 | `unittest` | `tests/unit` | 56 |
-| Integration | Parts together | `PermitController` + `Permit` + a mocked gateway and notifier | `unittest` + `unittest.mock` | `tests/integration` | 38 |
+| Unit | One class alone | `Permit.is_pending_timed_out` at 47:59 / 48:00 | `unittest` | `tests/unit` | 62 |
+| Integration | Parts together | `PermitController` + `Permit` + a mocked gateway and notifier | `unittest` + `unittest.mock` | `tests/integration` | 68 |
 | System | Whole app, black box | type into the real CLI: log in, apply, scan at the gate | scripted `input()` | `tests/system` | 15 |
 | Acceptance | Does it meet the user's need? | the 21 tests of SRS Section 10 | `unittest` | `tests/acceptance` | 21 |
 | (meta) | The test suite itself | lifecycle order, F.I.R.S.T. | `unittest` | `tests/meta` | 6 |
-| Web layer | Routes, roles, ownership, HTTP (in-process and a real server on a free port) | a student cannot renew another student's permit (404); oversized body (413) | `unittest` + `urllib` | `tests/web` | 63 |
+| Web layer | Routes, roles, ownership, HTTP (in-process and a real server on a free port) | a student cannot renew another student's permit (404); oversized body (413) | `unittest` + `urllib` | `tests/web` | 85 |
 
-**Testing pyramid:** many fast unit tests at the bottom (56), fewer integration (38), fewer system (15). Acceptance
+**Testing pyramid:** many fast unit tests at the bottom (62), more integration (68, now including accounts, slots and permit QR), fewer system (15). Acceptance
 tests sit on top and are cheap here only because the clock and the gateway are injected.
 **Regression testing:** the full suite is the regression suite; the mutation run above is the proof it catches regressions.
 
@@ -119,7 +119,7 @@ to `ParkingLot` (`tests/unit/test_lot_vehicle.py`) and `Permit` (`tests/unit/tes
 | invalid QR tokens | garbage / empty / forged / other pass | one case each | `test_visitor_pass.py` |
 
 **Parameterized tests:** JUnit's `@ParameterizedTest + @CsvSource` is a table of rows run through `self.subTest(row)`.
-Each row is reported separately (the suite reports 225 sub-tests inside the 199 tests).
+Each row is reported separately (the suite reports 433 sub-tests inside the 257 tests).
 
 ### F.I.R.S.T. (slide 10) - proved by `tests/meta`
 
@@ -214,9 +214,16 @@ the 21 acceptance tests were written first and failed with import and assertion 
   PDF download headers and that a POST reaches the SQLite file.
 * **TDD example (RED, then GREEN):** `test_student_cannot_buy_a_permit_for_the_staff_zone` was written first and failed because
   the charge was reached; the zone check was then added to `PermitController`.
+* **Sign-up, permit QR and map (second web iteration):** written test-first. `test_identity_provider.py` (hashing, legacy upgrade),
+  `test_account_controller.py` (roles, duplicates, validation), `test_slots_and_permit_qr.py` (slot replay, 30 s window, tampering,
+  replay, entry-only), API tests for `/api/register`, `/api/map` (no plates for the public), `/api/permits/{id}/qr`, `/api/history`,
+  and `test_qr_encoder.py`, which runs `qr.js` in Node and decodes every symbol (all 8 masks, versions 1-10) with a separate
+  checker that verifies the Reed-Solomon blocks. A screenshot of the browser-drawn QR was also decoded with OpenCV.
+  A second mutation round (15 bugs: any role may register, duplicate e-mail allowed, HMAC check dropped, anti-passback dropped for QR,
+  QR at exit gates, slots assigned from the top, plates shown to everyone, ownership check dropped, ...): 15 of 15 caught.
 * **Mutation check:** 13 deliberate bugs in the web layer (ownership removed, role gate removed, zone rule removed, demo guard,
   save skipped, sweeps skipped, size limit, date order, QR only for approved passes, ...): 13 of 13 caught.
-* **Browser run:** `manual_tests/web_ui_flow.py` drives real Chrome through 37 checks (failed payment then retry, gate entry and
+* **Browser run:** `manual_tests/web_ui_flow.py` drives real Chrome through 50 checks (failed payment then retry, gate entry and
   anti-passback, officer citation, appeal with an HTML payload shown as text, admin decision, fine payment, visitor QR at the
-  gate, renewal after skipping 106 days, reports and PDF download, role menus, sign-out, no horizontal scroll at 390 px): 37 of 37.
+  gate, renewal after skipping 106 days, reports and PDF download, role menus, sign-out, no horizontal scroll at 390 px, plus the new journey: sign-up validation, car, permit, QR drawn and decoded, gate, map, history, public map): 50 of 50.
   It is optional because it needs Playwright and a browser, which the course environment may not have.

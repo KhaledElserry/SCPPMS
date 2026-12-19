@@ -68,3 +68,11 @@ class NotFoundError(DomainError):
 
 class NotAuthorized(DomainError):
     pass
+
+
+class AccountAlreadyExists(DomainError):
+    pass
+
+
+class RoleNotAllowed(NotAuthorized):
+    pass

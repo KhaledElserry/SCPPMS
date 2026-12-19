@@ -72,8 +72,8 @@ class LiveServerTests(unittest.TestCase):
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         self.assertEqual("nosniff", headers["X-Content-Type-Options"])
 
-    def test_the_three_static_files_have_the_right_content_types(self):
-        for path, ctype in (("/app.js", "text/javascript"), ("/style.css", "text/css")):
+    def test_the_static_files_have_the_right_content_types(self):
+        for path, ctype in (("/app.js", "text/javascript"), ("/qr.js", "text/javascript"), ("/style.css", "text/css")):
             with self.subTest(path=path):
                 status, headers, _ = self.fetch(path)
                 self.assertEqual(200, status)

@@ -42,6 +42,37 @@ class SqliteRoundTripTests(unittest.TestCase):
         self.assertEqual("Sara Ahmed", loaded.identity.authenticate("S001", "pw").name)
         self.assertEqual("CAI1111", loaded.vehicle_for_user("S001").plate_number)
 
+    def test_passwords_are_stored_hashed_and_still_work_after_reload(self):
+        import sqlite3
+        loaded = self._round_trip()
+        stored = [r[0] for r in sqlite3.connect(self.db).execute("SELECT password FROM users")]
+        self.assertTrue(stored and all(v.startswith("pbkdf2_sha256$") for v in stored))
+        self.assertIsNone(loaded.identity.authenticate("S001", "wrong"))
+        self.assertIsNotNone(loaded.identity.authenticate("S001", "pw"))
+        self.repo.save(loaded)                                      # a second save must not hash the hash
+        self.repo.close(); self.repo = SqliteRepository(self.db)
+        self.assertIsNotNone(self.repo.load().identity.authenticate("S001", "pw"))
+
+    def test_a_database_with_plain_text_passwords_is_upgraded_on_load(self):
+        import sqlite3
+        self.repo.save(self.w.store); self.repo.close()
+        con = sqlite3.connect(self.db); con.execute("UPDATE users SET password = 'old-plain'"); con.commit(); con.close()
+        self.repo = SqliteRepository(self.db)
+        loaded = self.repo.load()
+        self.assertIsNotNone(loaded.identity.authenticate("S001", "old-plain"))
+        self.repo.save(loaded)
+        self.assertTrue(sqlite3.connect(self.db).execute("SELECT password FROM users").fetchone()[0].startswith("pbkdf2_sha256$"))
+
+    def test_a_self_registered_account_and_its_slot_survive_a_restart(self):
+        self.w.accounts.register_account("STUDENT", "20261234", "Nour", "n@cu.edu.eg", "s3cret-pass", "Computers")
+        self.w.vehicles.register_vehicle("20261234", "NEW777", "", "", "")
+        self.w.permits.apply_for_permit("20261234", PermitType.STUDENT_SEMESTER, "Z-STU")
+        self.w.access.check_plate("NEW777", "G-STU-IN")
+        loaded = self._round_trip()
+        self.assertIsNotNone(loaded.identity.authenticate("20261234", "s3cret-pass"))
+        from scppms.controllers import AccessController
+        self.assertEqual(("L-STU-1", 1), AccessController(loaded, self.w.clock).slot_of("NEW777"))
+
     def test_permit_state_and_dates_survive(self):
         permit = self.w.permits.apply_for_permit("S001", PermitType.STUDENT_SEMESTER, "Z-STU")
         loaded = self._round_trip()

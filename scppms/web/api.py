@@ -257,6 +257,12 @@ class WebApi:
         return {"id": g.gate_id, "lot_id": g.lot_id, "lot_name": lot.name,
                 "direction": g.direction.value, "is_open": g.is_open, "last_reason": g.last_reason}
 
+    def _slot_dict(self, plate: str):
+        where = self.app.access.slot_of(plate)
+        if where is None:
+            return None
+        return {"lot_id": where[0], "lot_name": self.app.store.lots[where[0]].name, "number": where[1]}
+
     def _user_dict(self, u) -> dict:
         return {"id": u.user_id, "name": u.name, "email": u.email, "role": u.get_role().value}
 
@@ -270,6 +276,10 @@ class WebApi:
         r("GET", "/api/meta", self.meta, None)
         r("GET", "/api/occupancy", self.occupancy, None)
         r("GET", "/api/me", self.me)
+        r("POST", "/api/register", self.register, None)
+        r("GET", "/api/map", self.parking_map, None)
+        r("GET", "/api/history", self.history, both)
+        r("GET", "/api/permits/{id}/qr", self.permit_qr, both)
         # students / staff
         r("GET", "/api/dashboard", self.dashboard, both)
         r("POST", "/api/vehicle", self.register_vehicle, both)
@@ -310,6 +320,17 @@ class WebApi:
         self.sessions[token] = user.user_id
         return {"token": token, "user": self._user_dict(user)}
 
+    def register(self, c: Ctx):
+        """Self-service sign-up (Student / Staff / Visitor only). Signs the new user in at once."""
+        b = c.body
+        user = self.app.accounts.register_account(
+            _text(b, "role", max_len=20), _text(b, "user_id", max_len=40), _text(b, "name", max_len=80),
+            _text(b, "email", max_len=120), _text(b, "password", max_len=80),
+            _text(b, "group", required=False, max_len=80))
+        token = secrets.token_urlsafe(24)
+        self.sessions[token] = user.user_id
+        return Reply(201, {"token": token, "user": self._user_dict(user)})
+
     def logout(self, c: Ctx):
         self.sessions = {t: u for t, u in self.sessions.items() if u != c.user.user_id}
         return {"ok": True}
@@ -330,6 +351,60 @@ class WebApi:
     def occupancy(self, c: Ctx):
         return {"lots": self.app.reports.occupancy_report()}
 
+    # ---- parking map
+    def parking_map(self, c: Ctx):
+        """Zones -> lots -> slots (+ gates), with live occupancy. Plates are private: only parking
+        officers and admins see them; a driver sees just their own car marked `mine`."""
+        store, access = self.app.store, self.app.access
+        user = c.user
+        sees_plates = user is not None and user.get_role() in {Role.PEO, Role.POLICE, Role.ADMIN}
+        me = self._map_me(user)
+        mine = (me or {}).get("plate")
+        zones = []
+        for zone in store.zones.values():
+            lots = []
+            for lot in (l for l in store.lots.values() if l.zone_id == zone.zone_id):
+                taken = access.slot_occupancy(lot.lot_id)
+                slots = []
+                for n in range(1, lot.capacity + 1):
+                    slot = {"number": n, "state": "busy" if n in taken else "free"}
+                    if n in taken and taken[n] == mine:
+                        slot["mine"] = True
+                    if n in taken and sees_plates:
+                        slot["plate"] = taken[n]
+                    slots.append(slot)
+                lots.append({"id": lot.lot_id, "name": lot.name, "capacity": lot.capacity,
+                             "occupied": lot.get_occupancy(), "free": lot.get_free_spaces(), "full": lot.is_full(),
+                             "slots": slots,
+                             "gates": [{"id": g.gate_id, "direction": g.direction.value} for g in lot.gates]})
+            zones.append({"id": zone.zone_id, "name": zone.name, "for": zone.allowed_type.value, "lots": lots})
+        return {"zones": zones, "me": me}
+
+    def _map_me(self, user):
+        """Where the signed-in driver should park, and where their car is now."""
+        if user is None or user.get_role() not in {Role.STUDENT, Role.STAFF}:
+            return None
+        store = self.app.store
+        vehicle = store.vehicle_for_user(user.user_id)
+        if vehicle is None:
+            return {"plate": None, "zone_id": None, "lot_id": None, "slot": None}
+        active = next((p for p in reversed(vehicle.permits) if p.status.value == "ACTIVE"), None)
+        where = self.app.access.slot_of(vehicle.plate_number)
+        return {"plate": vehicle.plate_number, "zone_id": active.zone_id if active else None,
+                "lot_id": where[0] if where else None, "slot": where[1] if where else None}
+
+    def history(self, c: Ctx):
+        vehicle = self.app.store.vehicle_for_user(c.user.user_id)
+        events = self.app.access.history_for_plate(vehicle.plate_number, 30) if vehicle else []
+        return {"events": [self._event(e) for e in events]}
+
+    def permit_qr(self, c: Ctx):
+        permit = self._own_permit(c.user, c.params["id"])
+        now = self._now()
+        token = self.app.access.issue_permit_qr(permit.permit_id)      # ValueError (400) unless ACTIVE
+        return {"token": token, "expires_in": 30 - int(now.timestamp()) % 30,
+                "plate": permit.plate_number, "permit": self._permit(permit)}
+
     # ---- student / staff
     def dashboard(self, c: Ctx):
         store, uid = self.app.store, c.user.user_id
@@ -340,7 +415,8 @@ class WebApi:
             "vehicle": None if vehicle is None else {
                 "plate": vehicle.plate_number, "make": vehicle.make, "model": vehicle.model,
                 "color": vehicle.color, "tow_eligible": vehicle.is_tow_eligible(),
-                "overdue_citations": vehicle.count_overdue_citations()},
+                "overdue_citations": vehicle.count_overdue_citations(),
+                "slot": self._slot_dict(vehicle.plate_number)},
             "permits": [self._permit(p) for p in reversed(vehicle.permits)] if vehicle else [],
             "citations": [self._citation(x) for x in reversed(vehicle.citations)] if vehicle else [],
             "passes": [self._pass(p) for p in sorted(passes, key=lambda p: p.visit_date, reverse=True)],

@@ -32,6 +32,15 @@ controllers + models   exactly the objects the CLI uses (PermitController, Citat
   reason cannot inject markup (checked in the browser run); a Content-Security-Policy forbids inline script and external hosts.
 * **Concurrency:** the HTTP server is threaded (browsers open idle pre-connections that would stall a single-threaded one),
   but `WebApi.handle` takes one lock, so the model and the SQLite connection are used by one request at a time.
+* **Accounts (sign-up):** `AccountController.register_account` creates Student, Staff or Visitor accounts only; asking for another
+  role is refused (403), whatever the form shows. IDs and e-mails are unique ignoring case. Passwords are stored as salted
+  PBKDF2-SHA256 hashes (`FakeIdentityProvider`); a database written before this change is upgraded when it is loaded.
+* **Permit QR:** `AccessController.issue_permit_qr` signs `permit_id.bucket.sig` (HMAC-SHA256 with a random per-process key, 30 s
+  bucket). `check_qr` accepts a visitor pass or a permit code; a permit code goes through the same rules as a plate (zone, lot full,
+  anti-passback). QR is for entry gates only, exits read the plate.
+* **Parking slots and map:** `AccessController.slot_occupancy` replays granted entries and exits per lot (lowest free number),
+  the same trick as anti-passback, so no table and no schema change. `GET /api/map` returns zones, lots, slots and gates; plates
+  appear only for officers and admins, a driver gets their own car marked `mine`. The page lays the SVG out from that data.
 * **Persistence:** after every request that can change data, including a refused one (a declined payment leaves a Pending
   permit), the store is saved to SQLite.
 

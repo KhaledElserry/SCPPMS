@@ -8,7 +8,7 @@ import os
 
 from .clock import Clock, SystemClock
 from .controllers import (
-    AccessController, CitationController, PermitController,
+    AccessController, AccountController, CitationController, PermitController,
     ReportController, VehicleController, VisitorPassController,
 )
 from .external import ConsoleNotifier, FakePaymentGateway, Notifier, PaymentGateway
@@ -32,6 +32,7 @@ class App:
         self.visitor_passes = VisitorPassController(store, clock, notifier)
         self.reports = ReportController(store)
         self.vehicles = VehicleController(store, notifier)
+        self.accounts = AccountController(store, notifier)
 
     def run_periodic_sweeps(self) -> None:
         """BR-04, BR-10, BR-12, permit expiry, visitor-pass expiry.

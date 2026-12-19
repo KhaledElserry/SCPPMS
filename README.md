@@ -23,7 +23,11 @@ A browser walk-through of the UI is in `manual_tests/web_ui_flow.py` (optional, 
 
 Demo accounts (password = user id): `S001`, `S002` (students), `S003` (student, no car), `T001` (staff),
 `A001` (admin), `P001` (PEO), `K001` (police), `F001` (finance), `V001` (visitor).
-Leave the user id blank at login to reach the **Gate Simulator** (stands in for the ALPR / QR gate hardware).
+New people can **create their own account** on the login page (Student, Staff or Visitor only; admin, officers and finance are
+seeded). Signed in, a student or staff member follows the *Get started* checklist: register the car, pick a permit and pay,
+open the **Digital pass** (a real QR code that changes every 30 s) and find the bay on the **Parking map** (zones, lots, bays,
+gates, "your zone", "your car" and a route from the campus entrance). The map is public, but plates are shown only to officers
+and admins. In the CLI, leave the user id blank at login to reach the gate simulator. In the web UI the **Gate Simulator** (`#/gate`, no sign-in) stands in for the ALPR / QR gate hardware; paste the QR text into it.
 
 ## Brief -> where to look
 
@@ -33,7 +37,7 @@ Leave the user id blank at login to reach the **Gate Simulator** (stands in for 
 | 2. Core feature execution (15) | Permit, access, citation/appeal/fine, visitor pass, reports: `scppms/controllers/*` (FR1-FR15) |
 | 3. Data management (5) | SQLite via `scppms/persistence.py`; CSV and PDF export in `report_controller.py`; round-trip tests in `tests/integration/test_persistence.py` |
 | 4. Manual testing | `MANUAL_TESTING.md` - 26 cases covering AT-01..AT-21, generated from real CLI runs |
-| 5. Automated testing (bonus) | 199 tests; all **21** SRS Section 10 acceptance tests are automated (brief asks for 3) in `tests/acceptance/`; see `TESTING.md` |
+| 5. Automated testing (bonus) | 257 tests; all **21** SRS Section 10 acceptance tests are automated (brief asks for 3) in `tests/acceptance/`; see `TESTING.md` |
 | 6. Code quality (10) | SOLID, one controller per use-case group, dependency injection, type hints, docstrings that cite FR/BR/UC ids, mutation-checked tests |
 
 ## Structure
@@ -57,7 +61,12 @@ manual_tests/    run_manual_tests.py (CLI)   web_ui_flow.py (browser, optional)
 * Payment gateway, SMS/e-mail, ALPR cameras and the university SSO are simulated (SRS marks them external).
 * The web server handles one request at a time (a lock around the API) and binds to 127.0.0.1 only; it is a coursework
   prototype with demo passwords and a fake gateway, not something to put on a network. Sessions live in memory and end on restart.
-* The visitor QR is shown as its signed text token (valid 30 s, refreshed automatically); drawing it as a QR image would need an extra library.
+* QR codes are drawn in the browser by a small encoder written for this project (`web/static/qr.js`, byte mode, level M, versions 1-10);
+  it is tested against an independent decoder, but the course setup has no physical scanner, so the gate simulator takes the text.
+* Parking slots are not stored: the map replays the granted entries and exits of each lot (a car takes the lowest free bay), so
+  it always agrees with the gate log. A real lot would need sensors, because drivers do not park in the bay we assign.
+* Anyone can create a Student or Staff account (the real system would verify them against the university SSO). There is no
+  e-mail verification, password reset or rate limiting on sign-up and login.
 * There is no concurrency control between the CLI and the web server on the same database file (the SRS NFRs about load are not exercised).
 * `ParkingLot` occupancy is a counter (entries - exits), as in the class diagram; an exit with no prior entry is ignored.
 * Anti-passback reads the access log linearly (fine for a prototype, would need an index at scale).

@@ -13,9 +13,12 @@ from dataclasses import dataclass
 
 from scppms.clock import FakeClock
 from scppms.controllers import (
-    AccessController, CitationController, PermitController,
+    AccessController, AccountController, CitationController, PermitController,
     ReportController, VehicleController, VisitorPassController,
 )
+from scppms.external import FakeIdentityProvider
+
+FakeIdentityProvider.ITERATIONS = 1      # tests create hundreds of users; real hashing cost is not what they test
 from scppms.enums import GateDirection, OfficerType, UserType
 from scppms.external import ConsoleNotifier, FakePaymentGateway
 from scppms.models import (
@@ -44,6 +47,7 @@ class World:
     visitor_passes: VisitorPassController
     reports: ReportController
     vehicles: VehicleController
+    accounts: AccountController
 
 
 def build_store() -> Store:
@@ -89,4 +93,5 @@ def build_world() -> World:
         visitor_passes=VisitorPassController(store, clock, notifier),
         reports=ReportController(store),
         vehicles=VehicleController(store, notifier),
+        accounts=AccountController(store, notifier),
     )

@@ -92,7 +92,7 @@ with sync_playwright() as p:
     pg.fill("form input >> nth=0", "Karim"); pg.fill("input[type=tel]", "01000000000"); pg.fill("form input >> nth=2", "CAI7777")
     pg.click("button:has-text('Request pass')"); t = toast_text(); ok("pass approved", "approved" in t.lower(), t)
     pg.click("button:has-text('Show QR')"); pg.wait_for_timeout(600)
-    tok = pg.inner_text(".token"); ok("QR token shown", re.match(r"^[0-9a-f-]{36}\.\d+\.[0-9a-f]{16}$", tok) is not None, tok)
+    tok = pg.text_content(".token"); ok("QR token shown", re.match(r"^[0-9a-f-]{36}\.\d+\.[0-9a-f]{16}$", tok) is not None, tok)
     pg.screenshot(path="/tmp/06_qr.png")
     pg.click("dialog button:has-text('Close')"); ok("dialog closes", pg.locator("dialog[open]").count() == 0)
     pg.goto(BASE + "/#/gate"); pg.wait_for_timeout(400)
@@ -118,6 +118,45 @@ with sync_playwright() as p:
     # police override, PEO cannot
     login("P001"); ok("PEO has no override nav", pg.locator("a:has-text('Gate override')").count() == 0)
     login("K001"); ok("police has override nav", pg.locator("a:has-text('Gate override')").count() == 1)
+    # --- sign-up journey: create account -> car -> permit -> QR image -> gate -> map
+    pg.goto(BASE + "/"); pg.evaluate("sessionStorage.clear()"); pg.reload(); pg.wait_for_timeout(300)
+    pg.click("#tab-up"); pg.get_by_label("Full name").fill("Nour Adel"); pg.get_by_label("University ID").fill("20261234")
+    pg.get_by_label("Email").fill("nour@cu.edu.eg"); pg.get_by_label("Faculty").fill("Computers and AI")
+    pg.get_by_label("Password", exact=True).fill("abc"); pg.get_by_label("Repeat password").fill("abc")
+    pg.get_by_role("button", name="Create account").click(); pg.wait_for_timeout(500)
+    ok("short password refused (nothing created)", pg.locator("text=Get started").count() == 0)
+    pg.get_by_label("Password", exact=True).fill("s3cret-pass"); pg.get_by_label("Repeat password").fill("different-1")
+    pg.get_by_role("button", name="Create account").click(); pg.wait_for_timeout(300)
+    ok("mismatched passwords refused", "do not match" in pg.inner_text(".verdict"), pg.inner_text(".verdict"))
+    pg.get_by_label("Repeat password").fill("s3cret-pass"); pg.get_by_role("button", name="Create account").click()
+    pg.wait_for_selector("text=Get started")
+    ok("new student lands on My parking with the checklist", "My parking" in pg.inner_text("main h2") and pg.locator(".steps li").count() == 4)
+    pg.get_by_label("Plate number").fill("new777"); pg.click("button:has-text('Register vehicle')"); pg.wait_for_selector("text=Apply for a permit")
+    pg.click("button:has-text('Pay EGP')"); pg.wait_for_selector("button:has-text('Renew')")
+    ok("checklist advances after the permit", pg.locator(".steps li.done").count() == 2)
+    pg.click("nav >> text=Digital pass"); pg.wait_for_selector(".qr-box svg"); pg.wait_for_timeout(300)
+    ptok = pg.text_content(".token"); ok("permit QR drawn as SVG", pg.locator(".qr-box svg path").count() == 1)
+    try:
+        import cv2
+        pg.locator(".qr-box").screenshot(path="/tmp/qr_permit.png")
+        decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(cv2.imread("/tmp/qr_permit.png"))
+        ok("QR image decodes to the signed token", decoded == ptok, decoded)
+    except ImportError:
+        pass
+    res = pg.evaluate("""async (t) => (await fetch('/api/gate/qr', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({gate_id: 'G-STU-IN', token: t})})).json()""", ptok)
+    ok("permit QR opens the entry gate", res["event"]["granted"] is True, str(res))
+    pg.click("nav >> text=Parking map"); pg.wait_for_selector("svg.pmap"); pg.wait_for_timeout(300)
+    ok("map marks my zone and my bay", pg.locator(".zone.mine").count() == 1 and pg.locator(".bay-s.mine").count() == 1)
+    ok("map shows the route", pg.locator("polyline.route").count() == 1)
+    pg.click(".bay-s.mine"); ok("bay details say it is my car", "your car" in pg.inner_text(".slot-info").lower(), pg.inner_text(".slot-info"))
+    pg.screenshot(path="/tmp/10_map.png", full_page=True)
+    pg.click("nav >> text=Digital pass"); pg.wait_for_selector("text=Your recent gate activity"); ok("history lists the entry", pg.locator("main table tbody tr").count() >= 1)
+    pg.click("button:has-text('Sign out')"); pg.wait_for_timeout(300)
+    pg.goto(BASE + "/#/map"); pg.wait_for_selector("svg.pmap")
+    ok("public map works signed out and hides plates", pg.locator("polyline.route").count() == 0 and "NEW777" not in pg.content())
+    pg.goto(BASE + "/"); pg.fill("input[autocomplete=username]", "20261234"); pg.fill("input[type=password]", "s3cret-pass")
+    pg.click("form button[type=submit]"); pg.wait_for_timeout(600); ok("new account can sign in again", "My parking" in pg.inner_text("main h2"))
     # visitor
     login("V001"); ok("visitor sees pass page", "My pass" in pg.inner_text("main h2"))
     # sign-out kills session

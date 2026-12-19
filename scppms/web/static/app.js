@@ -3,7 +3,7 @@
    never innerHTML, so a visitor name or appeal reason can't inject markup. */
 "use strict";
 
-const state = { token: null, user: null, meta: null, lots: [], gateTimers: {}, prefillPlate: "" };
+const state = { token: null, user: null, meta: null, lots: [], gateTimers: {}, prefillPlate: "", mapTimer: null };
 try { state.token = sessionStorage.getItem("scppms.token"); } catch (_) { /* storage can be blocked */ }
 
 /* ---------------------------------------------------------------- helpers */
@@ -134,11 +134,11 @@ async function refreshLots() {
 
 /* ---------------------------------------------------------------- session + chrome */
 const NAV = {
-  STUDENT: [["home", "My parking"], ["fines", "Fines"], ["visitors", "Visitor passes"]],
-  PEO: [["plate", "Plate check"], ["issue", "Issue citation"]],
-  ADMIN: [["appeals", "Appeals"], ["reports", "Reports"], ["activity", "Gate activity"]],
+  STUDENT: [["home", "My parking"], ["digital", "Digital pass"], ["map", "Parking map"], ["fines", "Fines"], ["visitors", "Visitor passes"]],
+  PEO: [["plate", "Plate check"], ["issue", "Issue citation"], ["map", "Parking map"]],
+  ADMIN: [["appeals", "Appeals"], ["reports", "Reports"], ["activity", "Gate activity"], ["map", "Parking map"]],
   FINANCE: [["revenue", "Revenue"]],
-  VISITOR: [["pass", "My pass"]],
+  VISITOR: [["pass", "My pass"], ["map", "Parking map"]],
 };
 NAV.STAFF = NAV.STUDENT;
 NAV.POLICE = [...NAV.PEO, ["override", "Gate override"]];
@@ -166,7 +166,7 @@ function chrome() {
     for (const [id, text] of NAV[u.role]) nav.append(el("a", { href: "#/" + id, "aria-current": route === id ? "page" : false }, text));
     nav.append(el("hr"));
   } else {
-    who.append(el("a", { class: "link-btn", href: "#/gate" }, "Gate simulator"));
+    who.append(el("a", { class: "link-btn", href: "#/map" }, "Parking map"), el("a", { class: "link-btn", href: "#/gate" }, "Gate simulator"));
   }
   if (u) nav.append(el("a", { href: "#/gate", "aria-current": route === "gate" ? "page" : false }, "Gate simulator"));
   demoPanel();
@@ -198,11 +198,14 @@ const VIEWS = {};
 let renderToken = 0;
 async function render() {
   const mine = ++renderToken;
+  clearInterval(state.mapTimer);
+  if (state.stopQr) { state.stopQr(); state.stopQr = null; }
   chrome();
   const view = $("view");
   let route = currentRoute();
   try {
     if (route === "gate") { await VIEWS.gate(view); return; }
+    if (route === "map") { view.replaceChildren(await VIEWS.map()); return; }
     if (!state.user) { VIEWS.login(view); return; }
     const allowed = NAV[state.user.role].map((n) => n[0]);
     if (!allowed.includes(route)) { location.replace("#/" + allowed[0]); return; }
@@ -220,30 +223,87 @@ window.addEventListener("hashchange", () => { if ($("dlg").open) $("dlg").close(
 const DEMO = [["S001", "Student", "Sara Ahmed · has a car"], ["S003", "Student", "Mariam Hassan · no car yet"], ["T001", "Staff", "Dr. Mona Saeed"],
   ["P001", "Parking officer", "Officer Ali"], ["K001", "Campus police", "Captain Nabil"], ["A001", "Admin", "Admin Hassan"],
   ["F001", "Finance", "Finance Noha"], ["V001", "Visitor", "Guest Visitor"]];
-VIEWS.login = (view) => {
+function startSession(out) {
+  state.token = out.token; state.user = out.user;
+  try { sessionStorage.setItem("scppms.token", out.token); } catch (_) {}
+}
+
+VIEWS.login = (view, tab = "in") => {
+  const goHome = async (out) => {
+    startSession(out);
+    location.hash = "#/" + NAV[out.user.role][0][0];
+    await render(); refreshLots();
+  };
+
+  // ---- sign in
   const uid = el("input", { autocomplete: "username", required: true, maxLength: 40 });
   const pw = el("input", { type: "password", autocomplete: "current-password", required: true, maxLength: 80 });
   const err = el("p", { class: "verdict stop", hidden: true, role: "alert" });
-  const form = el("form", { class: "card accent", onsubmit: async (e) => {
+  const signIn = el("form", { class: "card accent", onsubmit: async (e) => {
     e.preventDefault(); err.hidden = true;
-    try {
-      const out = await post("/api/login", { user_id: uid.value.trim(), password: pw.value });
-      state.token = out.token; state.user = out.user;
-      try { sessionStorage.setItem("scppms.token", out.token); } catch (_) {}
-      location.hash = "#/" + NAV[out.user.role][0][0];
-      await render(); refreshLots();
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    try { await goHome(await post("/api/login", { user_id: uid.value.trim(), password: pw.value })); }
+    catch (ex) { err.textContent = ex.message; err.hidden = false; }
   } },
     el("h3", null, "Sign in"), field("University ID", uid), field("Password", pw),
     err, el("button", { class: "btn", type: "submit" }, "Sign in"));
+
+  // ---- create account
+  const role = select([["STUDENT", "Student"], ["STAFF", "Staff member"], ["VISITOR", "Visitor"]]);
+  const name = el("input", { autocomplete: "name", required: true, maxLength: 80 });
+  const rid = el("input", { autocomplete: "username", required: true, minLength: 3, maxLength: 30, pattern: "[A-Za-z0-9._\\-]+" });
+  const email = el("input", { type: "email", autocomplete: "email", required: true, maxLength: 120 });
+  const group = el("input", { required: true, maxLength: 80 });
+  const pw1 = el("input", { type: "password", autocomplete: "new-password", required: true, minLength: 8, maxLength: 80 });
+  const pw2 = el("input", { type: "password", autocomplete: "new-password", required: true, minLength: 8, maxLength: 80 });
+  const groupField = field("Faculty", group), ridField = field("University ID", rid, "Letters, digits, dot, dash or underscore");
+  const err2 = el("p", { class: "verdict stop", hidden: true, role: "alert" });
+  const syncRole = () => {
+    const v = role.value === "VISITOR";
+    groupField.hidden = v; group.required = !v;
+    groupField.querySelector("label").textContent = role.value === "STAFF" ? "Department" : "Faculty";
+    ridField.querySelector("label").textContent = v ? "Choose a username" : "University ID";
+  };
+  role.addEventListener("change", syncRole);
+  const create = el("form", { class: "card accent", onsubmit: async (e) => {
+    e.preventDefault(); err2.hidden = true;
+    if (pw1.value !== pw2.value) { err2.textContent = "The two passwords do not match"; err2.hidden = false; pw2.focus(); return; }
+    const btn = e.submitter; btn.disabled = true;
+    try {
+      const out = await post("/api/register", { role: role.value, name: name.value, user_id: rid.value, email: email.value,
+        group: role.value === "VISITOR" ? "" : group.value, password: pw1.value });
+      toast("Account created. Welcome, " + out.user.name);
+      await goHome(out);
+    } catch (ex) { err2.textContent = ex.message; err2.hidden = false; }
+    finally { btn.disabled = false; }
+  } },
+    el("h3", null, "Create your account"),
+    el("p", { class: "muted" }, "Then register your car, pay for a permit and get your QR code. It takes about two minutes."),
+    field("I am a", role), el("div", { class: "form-row" }, field("Full name", name), ridField),
+    el("div", { class: "form-row" }, field("Email", email), groupField),
+    el("div", { class: "form-row" }, field("Password", pw1, "At least 8 characters"), field("Repeat password", pw2)),
+    err2, el("button", { class: "btn", type: "submit" }, "Create account"));
+  syncRole();
+
+  // ---- tabs
+  const panels = { in: signIn, up: create };
+  const tabs = el("div", { class: "tabs", role: "tablist" });
+  const holder = el("div");
+  const show = (which) => {
+    holder.replaceChildren(panels[which]);
+    tabs.replaceChildren(...[["in", "Sign in"], ["up", "Create account"]].map(([id, text]) =>
+      el("button", { type: "button", role: "tab", id: "tab-" + id, "aria-selected": String(id === which), onclick: () => show(id) }, text)));
+  };
+  show(tab);
+
   view.replaceChildren(el("div", { class: "hero" },
     el("div", null, el("h1", null, "Campus parking, sorted."),
-      el("p", { class: "lead" }, "Apply for a permit, pay or appeal a fine and invite visitors. The bays above show what is free right now."),
+      el("p", { class: "lead" }, "Create an account, register your car, buy a permit and get a QR code for the gate. The map shows your zone and your bay."),
+      el("a", { class: "btn ghost", href: "#/map" }, "See the parking map"),
       el("h3", null, "Demo accounts"),
-      el("p", { class: "muted" }, "The password is the same as the ID. Pick one to fill the form."),
-      el("div", { class: "demo-accts" }, DEMO.map(([id, role, who]) => el("button", { type: "button", onclick: () => {
-        uid.value = id; pw.value = id; pw.focus(); } }, el("b", null, `${id} · ${role}`), el("span", null, who))))),
-    form));
+      el("p", { class: "muted" }, "The password is the same as the ID. Pick one to fill the sign-in form."),
+      el("div", { class: "demo-accts" }, DEMO.map(([id, role2, who]) => el("button", { type: "button", onclick: () => {
+        show("in"); uid.value = id; pw.value = id; pw.focus(); } }, el("b", null, `${id} · ${role2}`), el("span", null, who))))),
+    el("div", null, tabs, holder)));
 };
 
 /* ---------------------------------------------------------------- student / staff */
@@ -251,6 +311,8 @@ VIEWS.home = async () => {
   const d = await get("/api/dashboard");
   const role = state.user.role;
   const wrap = el("div", { class: "stack" }, head("My parking", `Signed in as ${state.user.name}.`));
+  const hasPermit = d.permits.some((p) => p.status === "ACTIVE");
+  wrap.append(journeyCard(d, hasPermit));
 
   // vehicle
   if (!d.vehicle) {
@@ -287,6 +349,26 @@ VIEWS.home = async () => {
       : el("p", { class: "muted" }, "Nothing new. Permit and fine updates show up here.")));
   return wrap;
 };
+
+/* the four steps from sign-up to a parked car; each step says what is done and what comes next */
+function journeyCard(d, hasPermit) {
+  const parked = !!(d.vehicle && d.vehicle.slot);
+  const steps = [
+    ["Register your car", !!d.vehicle, "Add the plate number of the car you will bring.", null],
+    ["Choose a permit and pay", hasPermit, "Pick the zone and the period. Payment activates the permit at once.", null],
+    ["Get your QR code", false, "Your digital pass changes every 30 seconds, so a screenshot is useless to anyone else.", ["digital", "Open digital pass"]],
+    ["Find your bay", parked, parked ? `You are parked in ${d.vehicle.slot.lot_name}, bay ${d.vehicle.slot.number}.` : "The map shows your zone, the gate to use and a free bay.", ["map", "Open parking map"]],
+  ];
+  const next = steps.findIndex((x, i) => !x[1] && (i < 2 || (i === 2 && hasPermit) || (i === 3 && hasPermit)));
+  if (d.vehicle && hasPermit && parked) return el("div", { class: "card journey done" },
+    el("div", { class: "row between" }, el("h3", null, "You are parked"), el("a", { class: "btn small ghost", href: "#/map" }, "Show on map")),
+    el("p", null, `${d.vehicle.plate} is in ${d.vehicle.slot.lot_name}, bay ${d.vehicle.slot.number}.`));
+  return el("div", { class: "card journey" }, el("h3", null, "Get started"),
+    el("ol", { class: "steps" }, steps.map(([title, done, text, link], i) => el("li", { class: (done ? "done " : "") + (i === next ? "now" : "") },
+      el("span", { class: "tick", "aria-hidden": "true" }, done ? "✓" : String(i + 1)),
+      el("div", null, el("b", null, title, done && el("span", { class: "sr" }, " (done)")), el("p", { class: "muted" }, text),
+        link && hasPermit && el("a", { class: "btn small" + (i === next ? "" : " ghost"), href: "#/" + link[0] }, link[1]))))));
+}
 
 function applyForm(role) {
   const types = state.meta.permit_types.filter((t) => t.type.startsWith(role));
@@ -376,46 +458,243 @@ VIEWS.visitors = async () => {
   return wrap;
 };
 
-/* QR token with a live countdown; fetches a fresh one when the 30 s window ends */
-function qrPanel(passId) {
-  const token = el("div", { class: "token", "aria-live": "off" }, "Loading…");
+/* QR code with a live countdown; fetches a fresh one when the 30 s window ends.
+   The code is drawn in the browser (qr.js); the signed text is kept underneath for the gate simulator. */
+function qrPanel(path) {
+  if (state.stopQr) state.stopQr();
+  const box = el("div", { class: "qr-box", "aria-live": "off" }, el("p", { class: "muted" }, "Loading…"));
+  const token = el("code", { class: "token" }, "");
   const note = el("p", { class: "muted" });
   const bar = el("i"), meter = el("div", { class: "meter" }, bar);
   let timer, stopped = false;
   async function load() {
     if (stopped) return;
     try {
-      const q = await get(`/api/passes/${encodeURIComponent(passId)}/qr`);
+      const q = await get(path);
       token.textContent = q.token;
+      box.replaceChildren(QR.svg(q.token, { scale: 6, margin: 3 }));
       let left = q.expires_in;
       clearInterval(timer);
-      const tick = () => { note.textContent = `New code in ${left}s. Visit date ${dateText(q.visit_date)}.`; bar.style.setProperty("width", (left / 30) * 100 + "%"); };
+      const tick = () => { note.textContent = `New code in ${left}s.` + (q.visit_date ? ` Visit date ${dateText(q.visit_date)}.` : ""); bar.style.setProperty("width", (left / 30) * 100 + "%"); };
       tick();
       timer = setInterval(() => { left -= 1; if (left <= 0) { clearInterval(timer); load(); } else tick(); }, 1000);
-    } catch (e) { token.textContent = "No QR code"; note.textContent = e.message; clearInterval(timer); }
+    } catch (e) { box.replaceChildren(el("p", { class: "muted" }, "No QR code")); token.textContent = ""; note.textContent = e.message; clearInterval(timer); }
   }
   load();
-  const node = el("div", { class: "stack" }, token, meter, note,
-    el("p", { class: "muted" }, "Show this at the gate, or paste it into the gate simulator."));
+  const node = el("div", { class: "stack qr" }, box, meter, note,
+    el("details", { class: "token-wrap" }, el("summary", null, "Show the code as text"), token),
+    el("p", { class: "muted" }, "Hold this up to the scanner at the entry gate, or paste the text into the gate simulator."));
   node.stop = () => { stopped = true; clearInterval(timer); };
+  state.stopQr = node.stop;
   return node;
 }
 function qrDialog(passId) {
-  const dlg = $("dlg"), panel = qrPanel(passId);
+  const dlg = $("dlg"), panel = qrPanel(`/api/passes/${encodeURIComponent(passId)}/qr`);
   dlg.replaceChildren(el("h3", null, "Visitor QR code"), panel,
     el("div", { class: "row" }, el("button", { class: "btn", type: "button", onclick: () => dlg.close() }, "Close")));
   dlg.addEventListener("close", () => panel.stop(), { once: true });
   dlg.showModal();
 }
 
+/* ---------------------------------------------------------------- digital pass (student / staff) */
+VIEWS.digital = async () => {
+  const [d, h] = await Promise.all([get("/api/dashboard"), get("/api/history")]);
+  const wrap = el("div", { class: "stack" }, head("Digital pass", "Your permit as a QR code. It changes every 30 seconds."));
+  const permit = d.permits.find((p) => p.status === "ACTIVE");
+  if (!permit) {
+    wrap.append(el("div", { class: "card warn" }, el("h3", null, "No active permit"),
+      el("p", null, !d.vehicle ? "Register your car and pay for a permit first." : "Your digital pass appears here as soon as a permit is active."),
+      el("a", { class: "btn", href: "#/home" }, "Go to My parking")));
+  } else {
+    const panel = qrPanel(`/api/permits/${encodeURIComponent(permit.id)}/qr`);
+    wrap.append(el("div", { class: "card accent pass-card" },
+      el("div", { class: "row between" }, el("span", { class: "plate" }, permit.plate), pill(permit.status)),
+      el("dl", { class: "kv" }, el("dt", null, "Zone"), el("dd", null, permit.zone_name), el("dt", null, "Valid until"), el("dd", null, dateText(permit.end_date))),
+      panel),
+      el("div", { class: "card" }, el("h3", null, "At the gate"),
+        el("ol", { class: "plain" }, el("li", null, "Drive up to an entry gate for your zone."), el("li", null, "Hold the QR code to the scanner. The barrier lifts."),
+          el("li", null, "Park in a free bay. The map shows which one is yours."), el("li", null, "Exit gates read your plate, so you do not need the code to leave.")),
+        el("a", { class: "btn ghost small", href: "#/map" }, "Open parking map")));
+  }
+  const rows = h.events.map((e) => el("tr", null, el("td", null, dateText(e.time) + " " + e.time.slice(11, 16)), el("td", null, e.gate_id),
+    el("td", null, label(e.type)), el("td", null, e.granted ? pill("APPROVED") : el("span", { class: "pill stop" }, e.reason || "Denied"))));
+  wrap.append(el("div", { class: "card" }, el("h3", null, "Your recent gate activity"),
+    rows.length ? el("div", { class: "table-wrap" }, el("table", null,
+      el("thead", null, el("tr", null, ["Time", "Gate", "", "Result"].map((x) => el("th", null, x)))), el("tbody", null, rows)))
+      : el("p", { class: "muted" }, "No gate events for your car yet.")));
+  return wrap;
+};
+
 /* ---------------------------------------------------------------- visitor */
 VIEWS.pass = async () => {
   const id = el("input", { required: true, maxLength: 60, placeholder: "Paste the pass ID from your SMS" });
   const out = el("div");
-  const form = el("form", { class: "card accent", onsubmit: (e) => { e.preventDefault(); out.replaceChildren(qrPanel(id.value.trim())); } },
+  const form = el("form", { class: "card accent", onsubmit: (e) => { e.preventDefault(); out.replaceChildren(qrPanel(`/api/passes/${encodeURIComponent(id.value.trim())}/qr`)); } },
     el("h3", null, "Show your QR code"), field("Pass ID", id), el("button", { class: "btn", type: "submit" }, "Show QR"));
   return el("div", { class: "stack" }, head("My pass", "Enter the pass ID your host sent you. The QR code is valid for 30 seconds at a time."), form, out,
     el("div", { class: "card" }, el("h3", null, "Where to park"), el("p", { class: "muted" }, "Visitors use the visitor lot. The bays above show how many are free.")));
+};
+
+
+/* ---------------------------------------------------------------- parking map */
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs, ...kids) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) n.setAttribute(k, v);
+  kids.flat().forEach((kid) => { if (kid != null && kid !== false) n.append(kid instanceof Node ? kid : document.createTextNode(String(kid))); });
+  return n;
+}
+function carShape(x, y, w, h, cls) {          // a small car seen from above, drawn inside a bay
+  return sv("g", { class: cls, "aria-hidden": "true" },
+    sv("rect", { x: x + w * .18, y: y + h * .12, width: w * .64, height: h * .76, rx: w * .16, class: "car-body" }),
+    sv("rect", { x: x + w * .26, y: y + h * .26, width: w * .48, height: h * .16, rx: 2, class: "car-glass" }),
+    sv("rect", { x: x + w * .26, y: y + h * .62, width: w * .48, height: h * .12, rx: 2, class: "car-glass" }));
+}
+
+function buildMap(data, onPick) {
+  const me = data.me, W = 960, PAD = 24, GAP = 20, ROAD_H = 56;
+  const zones = data.zones, nz = zones.length;
+  const panelW = (W - 2 * PAD - (nz - 1) * GAP) / nz;
+  const CW = 42, CH = 60, CG = 10, INSET = 22;
+  const cols = Math.max(1, Math.floor((panelW - INSET * 2 + CG) / (CW + CG)));
+  // measure
+  const lotH = (lot) => 24 + 34 + Math.ceil(lot.slots.length / cols) * (CH + CG) + 10;
+  const zoneH = (z) => 44 + z.lots.reduce((t, l) => t + lotH(l), 0) + 6;
+  const top = PAD + ROAD_H + 28, maxZ = Math.max(...zones.map(zoneH), 120), H = top + maxZ + PAD;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "pmap", role: "group", "aria-label": "Map of the parking areas" });
+
+  // main road along the top with the campus entrance on the left
+  const roadY = PAD;
+  svg.append(sv("rect", { x: 0, y: 0, width: W, height: H, class: "map-ground" }),
+    sv("rect", { x: 0, y: roadY, width: W, height: ROAD_H, class: "map-road" }),
+    sv("line", { x1: 140, y1: roadY + ROAD_H / 2, x2: W, y2: roadY + ROAD_H / 2, class: "map-centre" }),
+    sv("rect", { x: 0, y: roadY, width: 128, height: ROAD_H, class: "map-entrance" }),
+    sv("text", { x: 64, y: roadY + ROAD_H / 2 + 5, "text-anchor": "middle", class: "map-entrance-t" }, "Campus entrance"));
+  const startX = 128, startY = roadY + ROAD_H / 2;
+
+  const targets = {};                       // lot id -> {entry:{x,y}, slots:{n:{cx,top}}}
+  let zx = PAD;
+  zones.forEach((z) => {
+    const mineZone = me && me.zone_id === z.id;
+    const zh = maxZ;
+    const g = sv("g", { class: "zone" + (mineZone ? " mine" : ""), role: "group", "aria-label": `${z.name}${mineZone ? ", your zone" : ""}` });
+    g.append(sv("rect", { x: zx, y: top, width: panelW, height: zh, rx: 8, class: "zone-box" }));
+    g.append(sv("text", { x: zx + 14, y: top + 26, class: "zone-title" }, z.name));
+    if (mineZone) g.append(sv("rect", { x: zx + panelW - 86, y: top + 10, width: 72, height: 22, rx: 11, class: "zone-tag" }),
+      sv("text", { x: zx + panelW - 50, y: top + 25, class: "zone-tag-t", "text-anchor": "middle" }, "Your zone"));
+    // lane from the road down the left edge of the panel
+    g.append(sv("line", { x1: zx + 8, y1: roadY + ROAD_H, x2: zx + 8, y2: top + zh - 8, class: "lane" }));
+    let ly = top + 44;
+    z.lots.forEach((lot) => {
+      const gy = ly + 24;
+      g.append(sv("text", { x: zx + INSET, y: ly + 14, class: "lot-title" }, lot.name),
+        sv("text", { x: zx + panelW - 14, y: ly + 14, class: "lot-count", "text-anchor": "end" }, lot.full ? "Full" : `${lot.free} free of ${lot.capacity}`));
+      // gates
+      const entries = lot.gates.filter((x) => x.direction === "ENTRY"), exits = lot.gates.filter((x) => x.direction === "EXIT");
+      let gx = zx + INSET, entryPt = null;
+      const chip = (gate, kind) => {
+        const w = 30 + gate.id.length * 7.4;
+        const chipG = sv("g", { class: "gate " + kind },
+          sv("rect", { x: gx, y: gy, width: w, height: 22, rx: 4, class: "gate-box" }),
+          sv("text", { x: gx + 8, y: gy + 15, class: "gate-t" }, (kind === "in" ? "▼ " : "▲ ") + gate.id));
+        g.append(chipG);
+        if (kind === "in" && !entryPt) entryPt = { x: gx + w / 2, left: gx, y: gy, node: chipG };
+        gx += w + 8;
+      };
+      entries.forEach((x) => chip(x, "in")); exits.forEach((x) => chip(x, "out"));
+      const gridTop = gy + 34;
+      const t = { entry: entryPt || { x: zx + INSET + 20, y: gy }, gridTop, slots: {}, laneX: zx + 8 };
+      lot.slots.forEach((sl, i) => {
+        const col = i % cols, row = Math.floor(i / cols);
+        const x = zx + INSET + col * (CW + CG), y = gridTop + row * (CH + CG);
+        const cls = "bay-s " + (sl.mine ? "mine" : sl.state);
+        const nameText = `Bay ${sl.number}, ${lot.name}, ` + (sl.mine ? "your car" : sl.state === "busy" ? "taken" : "free");
+        const cell = sv("g", { class: cls, tabindex: 0, role: "button", "aria-label": nameText, "data-lot": lot.id, "data-slot": sl.number },
+          sv("title", null, sl.plate ? `${nameText} (${sl.plate})` : nameText),
+          sv("rect", { x, y, width: CW, height: CH, rx: 4, class: "bay-rect" }),
+          sv("text", { x: x + CW / 2, y: y + 14, "text-anchor": "middle", class: "bay-n" }, sl.number));
+        if (sl.state === "busy") cell.append(carShape(x, y + 16, CW, CH - 16, sl.mine ? "car mine" : "car"));
+        if (sl.mine) cell.append(sv("text", { x: x + CW / 2, y: y + CH - 6, "text-anchor": "middle", class: "bay-you" }, "You"));
+        const pick = () => onPick(lot, sl);
+        cell.addEventListener("click", pick);
+        cell.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+        g.append(cell);
+        t.slots[sl.number] = { cx: x + CW / 2, top: y };
+      });
+      targets[lot.id] = t;
+      ly += lotH(lot);
+    });
+    svg.append(g);
+    zx += panelW + GAP;
+  });
+
+  // route: entrance -> your zone's entry gate -> your bay (or the first free bay in your zone)
+  if (me && (me.zone_id || me.lot_id)) {
+    let lot = null, slotNo = null;
+    if (me.lot_id) { lot = zones.flatMap((z) => z.lots).find((l) => l.id === me.lot_id); slotNo = me.slot; }
+    else {
+      const zone = zones.find((z) => z.id === me.zone_id);
+      lot = zone && (zone.lots.find((l) => !l.full) || zone.lots[0]);
+      slotNo = lot && (lot.slots.find((x) => x.state === "free") || {}).number;
+    }
+    const t = lot && targets[lot.id];
+    if (t) {
+      const sl = slotNo && t.slots[slotNo];
+      const lowY = t.gridTop - 8;                      // runs in the gap between the gate chips and the bays
+      const from = t.laneX < startX ? [[t.laneX, roadY + ROAD_H - 6]] : [[startX, startY], [t.laneX, startY]];   // never across the entrance sign
+      const pts = sl ? [...from, [t.laneX, lowY], [sl.cx, lowY], [sl.cx, sl.top - 2]]
+        : [...from, [t.laneX, t.entry.y + 11], [t.entry.left - 3, t.entry.y + 11]];
+      if (t.entry.node) t.entry.node.classList.add("use");
+      svg.append(sv("polyline", { points: pts.map((p) => p.join(",")).join(" "), class: "route", "aria-hidden": "true" }),
+        sv("circle", { cx: pts[pts.length - 1][0], cy: pts[pts.length - 1][1], r: 5, class: "route-end" }));
+    }
+  }
+  return svg;
+}
+
+VIEWS.map = async () => {
+  const wrap = el("div", { class: "stack" }, head("Parking map", "Zones, bays and gates, with live availability."));
+  const status = el("div"), mapHolder = el("div", { class: "map-wrap" }), info = el("div", { class: "card slot-info", role: "status" },
+    "Select a bay to see its details.");
+  let lastData = null;
+  const pick = (lot, sl) => {
+    const where = `${lot.name}, bay ${sl.number}`;
+    info.replaceChildren(el("b", null, where), " · ",
+      sl.mine ? "This is your car." : sl.state === "busy" ? ("Taken" + (sl.plate ? ` by ${sl.plate}.` : ".")) : "Free.",
+      sl.state === "free" && lot.gates.some((x) => x.direction === "ENTRY") ? ` Enter through ${lot.gates.find((x) => x.direction === "ENTRY").id}.` : "");
+  };
+  const summary = (data) => {
+    const me = data.me;
+    if (!state.user) return el("div", { class: "card" }, el("p", null, "This is the public view. ", el("a", { href: "#/" }, "Sign in"),
+      " to see your own zone, your bay and the way to it."));
+    if (!me) return null;
+    if (!me.plate) return el("div", { class: "card warn" }, el("p", null, "Register your car and buy a permit to see your zone and your bay here."), el("a", { class: "btn small", href: "#/home" }, "Go to My parking"));
+    if (me.lot_id) { const lot = data.zones.flatMap((z) => z.lots).find((l) => l.id === me.lot_id);
+      return el("div", { class: "card accent" }, el("div", { class: "row between" }, el("span", { class: "plate" }, me.plate),
+        el("b", null, `Parked in ${lot.name}, bay ${me.slot}`)), el("p", { class: "muted" }, "The yellow line shows the way from the campus entrance.")); }
+    if (me.zone_id) { const zone = data.zones.find((z) => z.id === me.zone_id);
+      const lot = zone.lots.find((l) => !l.full), gate = lot && lot.gates.find((x) => x.direction === "ENTRY");
+      return el("div", { class: "card accent" }, el("div", { class: "row between" }, el("span", { class: "plate" }, me.plate), el("b", null, `Your zone: ${zone.name}`)),
+        el("p", null, lot ? `${lot.name} has ${lot.free} free bays. Use gate ${gate ? gate.id : "(see map)"}. The yellow line shows the way.` : "Every lot in your zone is full right now."));
+    }
+    return el("div", { class: "card warn" }, el("p", null, "You have no active permit, so there is no zone to show. Buy a permit first."), el("a", { class: "btn small", href: "#/home" }, "Go to My parking"));
+  };
+  const draw = async () => {
+    const data = await get("/api/map");
+    lastData = data;
+    status.replaceChildren(...[summary(data)].filter(Boolean));
+    mapHolder.replaceChildren(buildMap(data, pick));
+  };
+  await draw();
+  const legend = el("ul", { class: "legend" },
+    el("li", null, el("i", { class: "sw free" }), "Free bay"), el("li", null, el("i", { class: "sw busy" }), "Taken"),
+    lastData.me && lastData.me.plate && el("li", null, el("i", { class: "sw mine" }), "Your car"),
+    el("li", null, el("i", { class: "sw gin" }), "Entry gate"), el("li", null, el("i", { class: "sw gout" }), "Exit gate"),
+    lastData.me && lastData.me.zone_id && el("li", null, el("i", { class: "sw route" }), "Your route"));
+  wrap.append(status, mapHolder, legend, info,
+    el("p", { class: "muted" }, "Updates every 10 seconds. A car takes the lowest free bay when it passes the entry gate."));
+  state.mapTimer = setInterval(() => { if (currentRoute() === "map" && !document.hidden) draw().catch(() => {}); }, 10000);
+  return wrap;
 };
 
 /* ---------------------------------------------------------------- officers */
