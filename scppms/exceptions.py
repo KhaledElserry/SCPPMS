@@ -26,6 +26,10 @@ class PermitTypeNotAllowed(DomainError):
     pass
 
 
+class ZoneNotAllowed(DomainError):
+    pass
+
+
 class PaymentFailed(DomainError):
     pass
 

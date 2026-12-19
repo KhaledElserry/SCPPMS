@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 from scppms.controllers import CitationController, PermitController
 from scppms.enums import PermitStatus, PermitType, ViolationCode
-from scppms.exceptions import PaymentFailed
+from scppms.exceptions import PaymentFailed, ZoneNotAllowed
 from scppms.external import Notifier, PaymentGateway
 
 from tests.support import build_store
@@ -34,6 +34,22 @@ class PermitControllerWithMocksTests(unittest.TestCase):
         self.notifier.send.assert_called_once()
         self.assertEqual("S001", self.notifier.send.call_args.args[0])
         self.assertEqual(PermitStatus.ACTIVE, permit.status)
+
+    def test_student_cannot_buy_a_permit_for_the_staff_zone(self):
+        """Found while building the web UI: the CLI let a student pick any zone ID."""
+        with self.assertRaises(ZoneNotAllowed):
+            self.permits.apply_for_permit("S001", PermitType.STUDENT_SEMESTER, "Z-STF")
+        self.gateway.charge.assert_not_called()                  # refused before any money moves
+
+    def test_unknown_zone_is_refused_before_charging(self):
+        with self.assertRaises(ZoneNotAllowed):
+            self.permits.apply_for_permit("S001", PermitType.STUDENT_SEMESTER, "Z-NOPE")
+        self.gateway.charge.assert_not_called()
+
+    def test_staff_can_buy_a_permit_for_the_staff_zone(self):
+        self.gateway.charge.return_value = (True, "GW-2")
+        permit = self.permits.apply_for_permit("T001", PermitType.STAFF_ANNUAL, "Z-STF")
+        self.assertEqual("Z-STF", permit.zone_id)
 
     def test_failed_payment_does_not_notify_activation_and_keeps_pending(self):
         self.gateway.charge.return_value = (False, "")

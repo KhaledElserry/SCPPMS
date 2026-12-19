@@ -51,16 +51,18 @@ def build_app(clock: Clock | None = None) -> App:
     return App(store, clock or SystemClock(), FakePaymentGateway(), ConsoleNotifier())
 
 
-def load_or_seed_app(db_path: str = "scppms.db", clock: Clock | None = None) -> tuple[App, SqliteRepository]:
+def load_or_seed_app(db_path: str = "scppms.db", clock: Clock | None = None,
+                     notifier: Notifier | None = None,
+                     check_same_thread: bool = True) -> tuple[App, SqliteRepository]:
     """Used by the CLI: load an existing SQLite database, or seed a new
     one if this is the first run."""
     is_new = not os.path.exists(db_path)
-    repo = SqliteRepository(db_path)
+    repo = SqliteRepository(db_path, check_same_thread)
     if is_new:
         store = Store()
         seed(store)
         repo.save(store)
     else:
         store = repo.load()
-    app = App(store, clock or SystemClock(), FakePaymentGateway(), ConsoleNotifier())
+    app = App(store, clock or SystemClock(), FakePaymentGateway(), notifier or ConsoleNotifier())
     return app, repo

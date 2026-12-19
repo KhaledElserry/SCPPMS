@@ -71,9 +71,10 @@ def _d(obj):
 
 
 class SqliteRepository:
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str, check_same_thread: bool = True):
         self.db_path = db_path
-        self.conn = sqlite3.connect(db_path)
+        # the web server passes False: its worker threads share one connection, serialised by WebApi's lock
+        self.conn = sqlite3.connect(db_path, check_same_thread=check_same_thread)
         self.conn.executescript(SCHEMA)
         self.conn.commit()
 

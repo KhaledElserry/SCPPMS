@@ -5,7 +5,7 @@ Part 2 JUnit in code, Part 3 other tools, check questions). The brief allows `un
 JUnit 5 idea in the deck is mapped to its Python equivalent and then shown on a real SCPPMS test.
 
 ```bash
-python -m unittest discover -s tests -t .   # 133 tests, ~2 s, no third-party package
+python -m unittest discover -s tests -t .   # 199 tests, ~2.5 s, no third-party package
 pytest                                      # same tests under pytest
 python -m unittest tests.acceptance.test_acceptance_all -v     # the 21 SRS acceptance tests
 ```
@@ -16,7 +16,7 @@ python -m unittest tests.acceptance.test_acceptance_all -v     # the 21 SRS acce
 
 ### What testing does for this project (slide 2)
 * **Find defects early** - testing found 8 real defects before any user did (list in `DESIGN.md` section 5; three TDD cycles are shown below).
-* **Protect changes** - the 133 tests re-run in about 2 seconds after every edit (regression).
+* **Protect changes** - the 199 tests re-run in about 2 seconds after every edit (regression).
 * **Document behaviour** - every acceptance test quotes the SRS row it checks: `AT-12 | (a) Z-STU permit at a Staff gate ...`.
 * **Passing tests do not prove there are no bugs** - so the suite itself was tested: 13 deliberate bugs ("mutants") were
   planted one at a time (an off-by-one in the 48 h timeout, the 14-day window, `>=` -> `>` in Tow-Eligible and in "lot full",
@@ -39,12 +39,13 @@ an empty lot - exactly the "hidden fault" idea of the slide.
 | Level | What is tested | SCPPMS example | Tool here | Folder | Tests |
 |---|---|---|---|---|---|
 | Unit | One class alone | `Permit.is_pending_timed_out` at 47:59 / 48:00 | `unittest` | `tests/unit` | 56 |
-| Integration | Parts together | `PermitController` + `Permit` + a mocked gateway and notifier | `unittest` + `unittest.mock` | `tests/integration` | 35 |
+| Integration | Parts together | `PermitController` + `Permit` + a mocked gateway and notifier | `unittest` + `unittest.mock` | `tests/integration` | 38 |
 | System | Whole app, black box | type into the real CLI: log in, apply, scan at the gate | scripted `input()` | `tests/system` | 15 |
 | Acceptance | Does it meet the user's need? | the 21 tests of SRS Section 10 | `unittest` | `tests/acceptance` | 21 |
 | (meta) | The test suite itself | lifecycle order, F.I.R.S.T. | `unittest` | `tests/meta` | 6 |
+| Web layer | Routes, roles, ownership, HTTP (in-process and a real server on a free port) | a student cannot renew another student's permit (404); oversized body (413) | `unittest` + `urllib` | `tests/web` | 63 |
 
-**Testing pyramid:** many fast unit tests at the bottom (56), fewer integration (35), fewer system (15). Acceptance
+**Testing pyramid:** many fast unit tests at the bottom (56), fewer integration (38), fewer system (15). Acceptance
 tests sit on top and are cheap here only because the clock and the gateway are injected.
 **Regression testing:** the full suite is the regression suite; the mutation run above is the proof it catches regressions.
 
@@ -118,7 +119,7 @@ to `ParkingLot` (`tests/unit/test_lot_vehicle.py`) and `Permit` (`tests/unit/tes
 | invalid QR tokens | garbage / empty / forged / other pass | one case each | `test_visitor_pass.py` |
 
 **Parameterized tests:** JUnit's `@ParameterizedTest + @CsvSource` is a table of rows run through `self.subTest(row)`.
-Each row is reported separately (the suite reports 190 sub-tests inside the 133 tests).
+Each row is reported separately (the suite reports 225 sub-tests inside the 199 tests).
 
 ### F.I.R.S.T. (slide 10) - proved by `tests/meta`
 
@@ -200,3 +201,22 @@ the 21 acceptance tests were written first and failed with import and assertion 
 5. Why must a test never depend on another? Order is not guaranteed; one failure could hide or cause others (we run the suite shuffled to prove it).
 6. TDD loop: **Red** (failing test), **Green** (simplest code), **Refactor**.
 7. Problems in the slide's snippet: no `@Test` (JUnit would skip it), arguments swapped (expected goes first), and the expected value is wrong (2 + 3 is 5, not 6).
+
+
+## Web layer (added after Phase 3's first delivery)
+
+* `tests/web/test_web_api.py` calls `WebApi.handle()` directly: sessions, a 403 matrix per role, ownership (404 on other users'
+  permits, citations and passes), validation, the decline-then-retry payment flow, the 14-day renewal and appeal windows, the
+  30-second QR window, report formats, demo-tool guards, "a refused write is still saved". Persistence is a `Mock`, so the
+  tests also state *when* the API must save (`repo.save.assert_called()`).
+* `tests/web/test_web_server.py` starts a real `ThreadingHTTPServer` in `setUpClass` (JUnit `@BeforeAll`) and checks the
+  static whitelist and path traversal, CSP header, malformed JSON (400), oversized body (413), a bug turning into a JSON 500,
+  PDF download headers and that a POST reaches the SQLite file.
+* **TDD example (RED, then GREEN):** `test_student_cannot_buy_a_permit_for_the_staff_zone` was written first and failed because
+  the charge was reached; the zone check was then added to `PermitController`.
+* **Mutation check:** 13 deliberate bugs in the web layer (ownership removed, role gate removed, zone rule removed, demo guard,
+  save skipped, sweeps skipped, size limit, date order, QR only for approved passes, ...): 13 of 13 caught.
+* **Browser run:** `manual_tests/web_ui_flow.py` drives real Chrome through 37 checks (failed payment then retry, gate entry and
+  anti-passback, officer citation, appeal with an HTML payload shown as text, admin decision, fine payment, visitor QR at the
+  gate, renewal after skipping 106 days, reports and PDF download, role menus, sign-out, no horizontal scroll at 390 px): 37 of 37.
+  It is optional because it needs Playwright and a browser, which the course environment may not have.

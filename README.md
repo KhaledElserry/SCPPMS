@@ -8,6 +8,8 @@ A runnable Python prototype of the system in the SRS (Phases 1-2). Standard libr
 ## Run it
 
 ```bash
+python -m scppms.web                       # web UI at http://127.0.0.1:8000 (same database and controllers as the CLI)
+python -m scppms.web --demo                # + demo tools in the page: skip time (48 h / 14 d rules), fail the next payment
 python -m scppms.cli                       # interactive console app (creates scppms.db)
 SCPPMS_DEMO=1 python -m scppms.cli         # + "time machine" for manual testing (see MANUAL_TESTING.md)
 
@@ -15,6 +17,9 @@ python -m unittest discover -s tests -t .  # run all tests (no install needed)
 pip install -r requirements.txt && pytest  # same tests with pytest
 python manual_tests/run_manual_tests.py    # replays 26 manual cases through the real CLI -> MANUAL_TESTING.md
 ```
+
+The web UI and the CLI use the same `scppms.db`; run one at a time (there is no cross-process locking).
+A browser walk-through of the UI is in `manual_tests/web_ui_flow.py` (optional, needs `pip install playwright`).
 
 Demo accounts (password = user id): `S001`, `S002` (students), `S003` (student, no car), `T001` (staff),
 `A001` (admin), `P001` (PEO), `K001` (police), `F001` (finance), `V001` (visitor).
@@ -24,11 +29,11 @@ Leave the user id blank at login to reach the **Gate Simulator** (stands in for 
 
 | Brief requirement (points) | Evidence |
 |---|---|
-| 1. OO architecture, MVC (20) | `scppms/models` (M), `scppms/cli.py` (V), `scppms/controllers` (C); pillars proven by `tests/unit/test_oop_pillars.py`; diagram conformance by `tests/unit/test_class_diagram_conformance.py`; see `DESIGN.md` |
+| 1. OO architecture, MVC (20) | `scppms/models` (M), `scppms/cli.py` and `scppms/web/` (V: console and browser), `scppms/controllers` (C); pillars proven by `tests/unit/test_oop_pillars.py`; diagram conformance by `tests/unit/test_class_diagram_conformance.py`; see `DESIGN.md` |
 | 2. Core feature execution (15) | Permit, access, citation/appeal/fine, visitor pass, reports: `scppms/controllers/*` (FR1-FR15) |
 | 3. Data management (5) | SQLite via `scppms/persistence.py`; CSV and PDF export in `report_controller.py`; round-trip tests in `tests/integration/test_persistence.py` |
 | 4. Manual testing | `MANUAL_TESTING.md` - 26 cases covering AT-01..AT-21, generated from real CLI runs |
-| 5. Automated testing (bonus) | 133 tests; all **21** SRS Section 10 acceptance tests are automated (brief asks for 3) in `tests/acceptance/`; see `TESTING.md` |
+| 5. Automated testing (bonus) | 199 tests; all **21** SRS Section 10 acceptance tests are automated (brief asks for 3) in `tests/acceptance/`; see `TESTING.md` |
 | 6. Code quality (10) | SOLID, one controller per use-case group, dependency injection, type hints, docstrings that cite FR/BR/UC ids, mutation-checked tests |
 
 ## Structure
@@ -41,15 +46,19 @@ scppms/
   clock.py       Clock / SystemClock / FakeClock / OffsetClock  (time-based rules are testable)
   store.py       in-memory repository          persistence.py  SQLite save/load
   app.py         composition root              cli.py          console view
+  web/           api.py (routes, roles, JSON)  server.py (stdlib HTTP)  static/ (index.html, app.js, style.css)
 tests/
-  unit/ integration/ system/ acceptance/ meta/   (levels from the lecture, see TESTING.md)
-manual_tests/    run_manual_tests.py
+  unit/ integration/ system/ acceptance/ meta/ web/   (levels from the lecture, see TESTING.md)
+manual_tests/    run_manual_tests.py (CLI)   web_ui_flow.py (browser, optional)
 ```
 
 ## Known limitations (honest list)
 
 * Payment gateway, SMS/e-mail, ALPR cameras and the university SSO are simulated (SRS marks them external).
-* The CLI is single-user; there is no concurrency control (the SRS NFRs about load are not exercised).
+* The web server handles one request at a time (a lock around the API) and binds to 127.0.0.1 only; it is a coursework
+  prototype with demo passwords and a fake gateway, not something to put on a network. Sessions live in memory and end on restart.
+* The visitor QR is shown as its signed text token (valid 30 s, refreshed automatically); drawing it as a QR image would need an extra library.
+* There is no concurrency control between the CLI and the web server on the same database file (the SRS NFRs about load are not exercised).
 * `ParkingLot` occupancy is a counter (entries - exits), as in the class diagram; an exit with no prior entry is ignored.
 * Anti-passback reads the access log linearly (fine for a prototype, would need an index at scale).
 * Coverage measured with the standard-library `trace` module is about 86% of lines (a lower bound); the CLI menus are the least covered part.

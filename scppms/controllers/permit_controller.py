@@ -10,6 +10,7 @@ from ..clock import Clock
 from ..enums import PermitStatus, PermitType
 from ..exceptions import (
     NoVehicleRegistered, PaymentFailed, PermitAlreadyActive, PermitTypeNotAllowed,
+    ZoneNotAllowed,
 )
 from ..external import Notifier, PaymentGateway
 from ..models import Payment, Permit
@@ -50,6 +51,11 @@ class PermitController:
         allowed = ALLOWED_TYPES_BY_ROLE.get(role, set())
         if permit_type not in allowed and permit_type != PermitType.VISITOR_DAY:
             raise PermitTypeNotAllowed(f"{role} may not apply for {permit_type.value}")
+
+        # BR-03: a zone belongs to one user type, so a student cannot buy a staff-zone permit
+        zone = self.store.zones.get(zone_id)
+        if zone is None or zone.allowed_type.value != role:
+            raise ZoneNotAllowed(f"Zone {zone_id} is not available for {role.lower() if role else 'this user'} permits")
 
         vehicle = self.store.vehicle_for_user(user_id)
         if vehicle is None:

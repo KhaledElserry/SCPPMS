@@ -6,7 +6,34 @@
 |---|---|---|
 | Model | `scppms/models/` | Entities own their state machines (Permit STD1, Citation STD2, VisitorPass STD3) and rules that need no other object (48 h timeout, 14-day windows, QR window). Status fields are private; only transition methods change them. |
 | Controller | `scppms/controllers/` | One class per use-case group. They orchestrate entities, the clock, the payment gateway and the notifier. No printing, no `input()`. |
-| View | `scppms/cli.py` | Reads input, calls a controller, prints. Business rules that used to live here (vehicle registration) were moved to `VehicleController` in this phase. |
+| View | `scppms/cli.py`, `scppms/web/` | Reads input, calls a controller, shows the result. Business rules that used to live here (vehicle registration) were moved to `VehicleController` in this phase. The browser UI is a second view over the same controllers (see 1a). |
+
+### 1a. The web view
+
+```
+browser (static/index.html + app.js + style.css)
+   |  JSON over HTTP, bearer token
+server.py   standard-library HTTP server: static whitelist, body limit, security headers, JSON errors
+   |
+api.py      WebApi.handle(method, path, query, body, token) -> Reply     (no sockets: unit-testable)
+   |         sessions, role gate per route, ownership checks, input validation
+controllers + models   exactly the objects the CLI uses (PermitController, CitationController, ...)
+```
+
+* **No business rule lives in the web layer.** A refused renewal, a full lot, a 14-day appeal window: all come from the
+  model or controller and reach the page as `{"error": "..."}` (400 bad input, 401 not signed in, 403 wrong role,
+  404 not found or not yours, 409 a business rule said no).
+* **What the web layer must add** that a single-user CLI could ignore: sessions, role checks and ownership. The CLI
+  finds permits and citations by ID prefix across *all* users, so any signed-in user could act on someone else's; the API
+  returns 404 for another user's permit, citation or pass.
+* **Dependency inversion again:** `InboxNotifier` replaces `ConsoleNotifier` (same `Notifier` interface) so the page can show
+  notifications; the `Clock` abstraction is what lets the demo tools skip 48 hours.
+* **Safety of the page:** every server string is added with `textContent` (never `innerHTML`), so a visitor name or an appeal
+  reason cannot inject markup (checked in the browser run); a Content-Security-Policy forbids inline script and external hosts.
+* **Concurrency:** the HTTP server is threaded (browsers open idle pre-connections that would stall a single-threaded one),
+  but `WebApi.handle` takes one lock, so the model and the SQLite connection are used by one request at a time.
+* **Persistence:** after every request that can change data, including a refused one (a declined payment leaves a Pending
+  permit), the store is saved to SQLite.
 
 ## 2. The four OOP pillars (rubric item 1)
 
@@ -50,6 +77,9 @@ The diagram is implemented class by class; `test_class_diagram_conformance.py` c
 | 6 | Persistence test | Anti-passback state lived only in memory | derived from the persisted access log |
 | 7 | AT-20 | FR14 asks for CSV **and** PDF; only CSV existed | `ReportController.export_pdf` (dependency-free) |
 | 8 | AT-10 | Error text differed from the SRS wording | now "At least one photo is required" |
+| 9 | Building the web UI | A student could buy a permit for the Staff zone (any zone id was accepted, BR-03) | `ZoneNotAllowed` check in `PermitController.apply_for_permit`, refused before any charge |
+| 10 | Browser run | A refused request that had changed data (declined payment) was not saved until the next successful write | `WebApi` saves after every write attempt |
+| 11 | Browser run | A single-threaded server hung on Chrome's idle pre-connections | threaded server + one lock |
 
 ## 6. Known inconsistencies in the SRS itself (to raise in the discussion, not changed silently)
 
