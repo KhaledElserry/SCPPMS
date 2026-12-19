@@ -262,3 +262,49 @@ ol.plain { margin: .5rem 0 1rem; padding-left: 1.25rem; display: grid; gap: .35r
 .slot-info { min-height: 3.2rem; }
 .gate.use .gate-box { stroke: var(--sign); stroke-width: 3; }
 .card > p.muted + .field { margin-top: .85rem; }
+
+/* =====================================================================
+   THEME: night at the car park
+   A dark blue-asphalt background with faint painted bay lines and a soft
+   floodlight glow. Cards stay light so every form and table keeps its contrast.
+   ===================================================================== */
+:root { --night: #0f1d2e; --night-2: #16283d; --glow: rgba(244, 194, 13, .16); --shadow: 0 10px 30px rgba(3, 10, 20, .35), 0 2px 6px rgba(3, 10, 20, .25); }
+body {
+  background-color: var(--night);
+  background-image:
+    radial-gradient(900px 420px at 78% -8%, var(--glow), transparent 70%),
+    radial-gradient(700px 500px at -5% 105%, rgba(20, 86, 160, .35), transparent 70%),
+    repeating-linear-gradient(100deg, transparent 0 118px, rgba(255, 255, 255, .045) 118px 120px),
+    linear-gradient(180deg, var(--night-2), var(--night) 60%);
+  background-attachment: fixed;
+  color: var(--ink);
+}
+.top { background: rgba(13, 22, 34, .92); backdrop-filter: blur(6px); box-shadow: 0 4px 18px rgba(0, 0, 0, .35); }
+/* text that sits directly on the dark background */
+.page-head h2, .hero h1, .hero > div:first-child h3 { color: #fff; }
+.page-head p, .hero .lead, .hero > div:first-child .muted, .stack > p.muted, .legend { color: #b9c6d4; }
+.hero h1 { text-shadow: 0 2px 24px rgba(244, 194, 13, .25); }
+.nav a { color: #d6dee7; }
+.nav a:hover { background: rgba(255, 255, 255, .09); color: #fff; }
+.nav a[aria-current="page"] { background: var(--surface); color: var(--ink); }
+.nav hr { border-top-color: rgba(255, 255, 255, .15); }
+.sw { border-color: #b9c6d4; }
+/* surfaces */
+.card, .map-wrap, .demo-accts button, .empty { box-shadow: var(--shadow); border-color: transparent; }
+.card { border-radius: 10px; }
+.empty { background: var(--surface); border: 2px dashed var(--line); }
+.card.accent { border-top-width: 5px; }
+.demo-accts button { background: rgba(255, 255, 255, .96); }
+.demo-accts button:hover { transform: translateY(-2px); border-color: var(--paint); }
+.demo-accts button { transition: transform .15s; }
+.btn { box-shadow: 0 2px 0 rgba(0, 0, 0, .25); }
+.btn:active { transform: translateY(1px); box-shadow: none; }
+.hero .btn.ghost { color: #fff; border-color: rgba(255, 255, 255, .6); }
+.hero .btn.ghost:hover { background: rgba(255, 255, 255, .12); }
+.tabs button { background: rgba(255, 255, 255, .14); border-color: transparent; color: #d6dee7; }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); }
+.map-wrap { border: 0; }
+.map-ground { fill: #dfe6ee; }
+.toast { box-shadow: var(--shadow); }
+.demo { box-shadow: var(--shadow); }
+@media (prefers-reduced-motion: reduce) { .demo-accts button { transition: none; } }
