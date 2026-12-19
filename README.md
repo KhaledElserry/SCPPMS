@@ -75,6 +75,6 @@ manual_tests/    run_manual_tests.py (CLI)   web_ui_flow.py (browser, optional)
 
 ## Web UI look
 
-The web UI uses a dark "liquid glass" look over a night-garage photo (`scppms/web/static/img/auth-bg.jpg`) with a
-chrome ParkNova logo, glass panels, chrome buttons and an icon sidebar. Everything is served from the local
-whitelist in `server.py`; there are no external fonts, scripts or CDNs.
+The web UI is a dark emerald "glass" theme over a drawn night car park (`bg.svg`), with its own SCPPMS mark,
+glass panels, green gradient buttons and an icon sidebar. All assets are local files; there are no external
+fonts, scripts or CDNs.

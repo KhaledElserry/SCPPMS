@@ -325,7 +325,7 @@ VIEWS.login = (view, tab = "in") => {
 
   const feat = (ic, text) => el("div", null, icon(ic), text);
   const authCard = el("section", { class: "authcard" },
-    el("img", { class: "logo", src: "/img/logo-chrome.png", alt: "ParkNova" }),
+    el("img", { class: "logo", src: "/mark.svg", alt: "SCPPMS" }),
     tabs, holder,
     el("details", { class: "demo-box" },
       el("summary", null, "Demo accounts"),
@@ -334,7 +334,7 @@ VIEWS.login = (view, tab = "in") => {
         show("in"); uid.value = id; pw.value = id; pw.focus(); } }, el("b", null, `${id} · ${role2}`), el("span", null, who))))));
   view.replaceChildren(el("div", { class: "axhero" },
     el("div", { class: "axcopy" },
-      el("h1", { class: "axh" }, el("span", { class: "ln" }, "Register for a smarter,"), el("span", { class: "ln thin" }, "smoother campus parking.")),
+      el("h1", { class: "axh" }, el("span", { class: "ln" }, "Find your bay"), el("span", { class: "ln thin" }, "before you reach the gate.")),
       el("p", { class: "axsub" }, "Create an account, register your car, buy a permit and get a QR code for the gate. The live map shows your zone and your bay."),
       el("div", { class: "axfeat" },
         feat("activity", "Live availability"), feat("digital", "QR digital permits"),

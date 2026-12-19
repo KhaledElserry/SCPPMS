@@ -29,10 +29,8 @@ STATIC_FILES = {                        # a fixed whitelist: no path is ever bui
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/qr.js": ("qr.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/logo.svg": ("logo.svg", "image/svg+xml"),
-    "/img/auth-bg.jpg": ("img/auth-bg.jpg", "image/jpeg"),
-    "/img/logo-chrome.png": ("img/logo-chrome.png", "image/png"),
-    "/img/logo-chrome2.png": ("img/logo-chrome2.png", "image/png"),
+    "/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/bg.svg": ("bg.svg", "image/svg+xml"),
 }
 MAX_BODY = 64 * 1024
 

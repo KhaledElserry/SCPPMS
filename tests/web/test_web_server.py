@@ -68,14 +68,13 @@ class LiveServerTests(unittest.TestCase):
     def test_index_is_served_with_security_headers(self):
         status, headers, body = self.fetch("/")
         self.assertEqual(200, status)
-        self.assertIn(b"ParkNova", body)
+        self.assertIn(b"SCPPMS", body)
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         self.assertEqual("nosniff", headers["X-Content-Type-Options"])
 
     def test_the_static_files_have_the_right_content_types(self):
         for path, ctype in (("/app.js", "text/javascript"), ("/qr.js", "text/javascript"), ("/style.css", "text/css"),
-                            ("/img/auth-bg.jpg", "image/jpeg"), ("/img/logo-chrome.png", "image/png"),
-                            ("/logo.svg", "image/svg+xml")):
+                            ("/bg.svg", "image/svg+xml"), ("/mark.svg", "image/svg+xml")):
             with self.subTest(path=path):
                 status, headers, _ = self.fetch(path)
                 self.assertEqual(200, status)
